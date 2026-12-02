@@ -201,7 +201,13 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
                 ) : (
                   <>
                     <Text style={styles.muted}>
-                      {[question.model, elapsed(question)].filter(Boolean).join(" · ")}
+                      {[
+                        question.model,
+                        elapsed(question),
+                        question.contextTrimmed ? "oldest context trimmed" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Text>
                     {question.answer ? (
                       <Pressable

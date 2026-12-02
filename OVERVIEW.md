@@ -2,7 +2,7 @@ Ask a quick side question about an agent's session without interrupting it. Type
 
 ## How it works
 
-The plugin reads the recent user, assistant, and agent-to-agent messages of the session and gives them, with your question, to a hidden side agent on the same provider and model. The side agent runs in the provider's plan or read-only mode when it has one, and is told to answer in text only. Follow-up questions go to the same side agent, so it remembers the earlier side questions, and each follow-up also carries what the main session said since the last one.
+The plugin reads every user, assistant, and agent-to-agent message of the session, in full, and gives them, with your question, to a hidden side agent on the same provider and model. The side agent runs in the provider's plan or read-only mode when it has one, and is told to answer in text only. Follow-up questions go to the same side agent, so it remembers the earlier side questions, and each follow-up also carries what the main session said since the last one.
 
 ## Using it
 
@@ -13,7 +13,8 @@ The plugin reads the recent user, assistant, and agent-to-agent messages of the 
 
 ## Limits
 
-- The context is the last 30 messages of the session, at most 4,000 characters each and 40,000 in total. Tool calls, file contents, and reasoning are not included.
+- The context is the whole conversation text of the session. Tool calls, file contents, and reasoning are not included. A session longer than about 600,000 characters loses its oldest messages, and the answer is marked "oldest context trimmed".
+- A long session makes each first side question cost as many input tokens as the conversation is long. Follow-ups only send what is new.
 - Each answer is a turn of the session's provider and model, and uses that account's quota.
 - Side questions are kept in memory. They are lost when the plugin reloads or the daemon restarts.
 - An answer that takes longer than four minutes is stopped.

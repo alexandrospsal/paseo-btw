@@ -3,83 +3,102 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 type PaseoApi = PluginHandlerContext["paseo"];
 
 const TIMELINE_PAGE = 200;
-const MAX_MESSAGES = 30;
-const MAX_CHARS_PER_MESSAGE = 4000;
-const MAX_TOTAL_CHARS = 40_000;
+/**
+ * Safety ceiling, not a window: about 150k tokens, so the whole session is sent unless it could
+ * not fit the side agent's own context. Past it the oldest messages are dropped and the answer
+ * is marked as trimmed.
+ */
+const MAX_TOTAL_CHARS = 600_000;
 
 export interface MainContext {
-  /** Rendered user, assistant and agent-to-agent messages, oldest first. Empty when there is nothing new. */
+  /** Every user, assistant and agent-to-agent message newer than `afterSeq`, oldest first, in full. */
   text: string;
   /** Highest timeline sequence number read; pass it back as `afterSeq` for the next question. */
   lastSeq: number;
+  /** True when the session exceeded the ceiling and its oldest messages were left out. */
+  trimmed: boolean;
 }
 
-function truncate(text: string, max: number): string {
-  const clean = text.trim();
-  return clean.length <= max ? clean : `${clean.slice(0, max)}…`;
+type TimelineItem = Awaited<
+  ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["timeline"]["refetch"]>
+>["entries"][number]["item"];
+
+function render(item: TimelineItem): string | null {
+  let role: string;
+  let text: string;
+  if (item.type === "user_message") {
+    [role, text] = ["User", item.text];
+  } else if (item.type === "assistant_message") {
+    [role, text] = ["Assistant", item.text];
+  } else if (item.type === "tool_call" && item.agentMessage) {
+    // a prompt or report that another agent sent to the main agent
+    [role, text] = [`Agent "${item.agentMessage.sender.title ?? "unnamed"}"`, item.agentMessage.text];
+  } else {
+    return null;
+  }
+  return text.trim() ? `${role}: ${text.trim()}` : null;
 }
 
 /**
- * Reads the main agent's recent conversation messages newer than `afterSeq`.
- * Read-only: nothing is written to the main agent.
+ * Reads the main agent's whole conversation newer than `afterSeq`, paging back through the
+ * timeline from its end. Read-only: nothing is written to the main agent.
  */
 export async function readMainContext(
   paseo: PaseoApi,
   agentId: string,
   afterSeq: number,
+  pageSize: number = TIMELINE_PAGE,
 ): Promise<MainContext> {
-  const page = await paseo.agents
-    .ref(agentId)
-    .timeline.refetch({ direction: "tail", limit: TIMELINE_PAGE });
+  const timeline = paseo.agents.ref(agentId).timeline;
+  const newestFirst: string[] = [];
   let lastSeq = afterSeq;
-  const messages: string[] = [];
-  for (const entry of page.entries) {
-    if (entry.seqEnd <= afterSeq) continue;
-    lastSeq = Math.max(lastSeq, entry.seqEnd);
-    const item = entry.item;
-    let role: string;
-    let text: string;
-    if (item.type === "user_message") {
-      [role, text] = ["User", item.text];
-    } else if (item.type === "assistant_message") {
-      [role, text] = ["Assistant", item.text];
-    } else if (item.type === "tool_call" && item.agentMessage) {
-      // a prompt or report that another agent sent to the main agent
-      [role, text] = [`Agent "${item.agentMessage.sender.title ?? "unnamed"}"`, item.agentMessage.text];
-    } else {
-      continue;
-    }
-    if (!text.trim()) continue;
-    messages.push(`${role}: ${truncate(text, MAX_CHARS_PER_MESSAGE)}`);
-  }
-  // keep the newest messages that fit the budget
-  const kept: string[] = [];
   let total = 0;
-  for (let i = messages.length - 1; i >= 0 && kept.length < MAX_MESSAGES; i -= 1) {
-    if (total + messages[i].length > MAX_TOTAL_CHARS && kept.length > 0) break;
-    total += messages[i].length;
-    kept.unshift(messages[i]);
+  let trimmed = false;
+  let page = await timeline.refetch({ direction: "tail", limit: pageSize });
+  paging: for (;;) {
+    for (let i = page.entries.length - 1; i >= 0; i -= 1) {
+      const entry = page.entries[i];
+      if (entry.seqEnd <= afterSeq) break paging;
+      lastSeq = Math.max(lastSeq, entry.seqEnd);
+      const message = render(entry.item);
+      if (!message) continue;
+      if (total + message.length > MAX_TOTAL_CHARS && newestFirst.length > 0) {
+        trimmed = true;
+        break paging;
+      }
+      total += message.length;
+      newestFirst.push(message);
+    }
+    if (!page.hasOlder || !page.startCursor || page.entries.length === 0) break;
+    page = await timeline.refetch({
+      direction: "before",
+      cursor: page.startCursor,
+      limit: pageSize,
+    });
   }
-  return { text: kept.join("\n\n"), lastSeq };
+  return { text: newestFirst.reverse().join("\n\n"), lastSeq, trimmed };
 }
 
 export const SIDE_SYSTEM_PROMPT = [
   "You answer quick side questions (\"by the way\" questions) about another agent's coding session.",
-  "You receive excerpts of that session's conversation as context, then the user's question.",
+  "You receive that session's conversation as context, then the user's question.",
   "Answer in text only: do not call tools, read or write files, run commands, or make plans.",
   "Be direct and brief. If the context does not contain the answer, say so instead of guessing.",
 ].join(" ");
 
-export function firstPrompt(context: string, question: string): string {
-  const block = context
-    ? `Recent conversation in the main session:\n\n<main_session>\n${context}\n</main_session>`
+export function firstPrompt(context: MainContext, question: string): string {
+  const omitted = context.trimmed
+    ? "(The session is too long to include in full; its oldest messages are omitted.)\n\n"
+    : "";
+  const block = context.text
+    ? `The main session's conversation so far:\n\n<main_session>\n${omitted}${context.text}\n</main_session>`
     : "The main session has no conversation yet; answer from the question alone.";
   return `${block}\n\nSide question:\n\n<question>\n${question}\n</question>\n\nAnswer in text only. Do not use tools.`;
 }
 
-export function followUpPrompt(newContext: string, question: string): string {
-  const block = newContext
-    ? `The main session has continued since the last side question:\n\n<main_session_update>\n${newContext}\n</main_session_update>\n\n`
+export function followUpPrompt(context: MainContext, question: string): string {
+  const block = context.text
+    ? `The main session has continued since the last side question:\n\n<main_session_update>\n${context.text}\n</main_session_update>\n\n`
     : "";
   return `${block}Side question:\n\n<question>\n${question}\n</question>\n\nAnswer in text only. Do not use tools.`;
 }

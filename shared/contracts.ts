@@ -10,6 +10,8 @@ export const btwQuestionSchema = z.object({
   status: z.enum(["running", "done", "error"]),
   error: z.string().nullable(),
   model: z.string().nullable(),
+  /** The session was too long to send whole; its oldest messages were left out. */
+  contextTrimmed: z.boolean(),
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
 });

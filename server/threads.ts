@@ -76,6 +76,7 @@ export function ask(paseo: PaseoApi, mainAgentId: string, question: string): str
     status: "running",
     error: null,
     model: null,
+    contextTrimmed: false,
     startedAt: Date.now(),
     finishedAt: null,
   };
@@ -176,12 +177,13 @@ async function answer(
 
     const context = await readMainContext(paseo, t.mainAgentId, t.contextSeq);
     if (!live()) return;
+    entry.contextTrimmed = context.trimmed;
 
     let side: AgentHandle;
     let turn: Promise<TurnResult>;
     if (t.side) {
       side = paseo.agents.ref(t.side.id);
-      turn = side.run(followUpPrompt(context.text, entry.question), {
+      turn = side.run(followUpPrompt(context, entry.question), {
         timeoutMs: ANSWER_TIMEOUT_MS,
       });
     } else {
@@ -193,7 +195,7 @@ async function answer(
           ...(modeId ? { modeId } : {}),
         },
         title: title(entry.question),
-        prompt: firstPrompt(context.text, entry.question),
+        prompt: firstPrompt(context, entry.question),
         // hidden from tabs, lists and notifications; no `parent`, so the main agent never hears of it
         background: true,
         labels: { btw: "side" },
