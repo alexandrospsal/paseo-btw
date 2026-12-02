@@ -1,5 +1,5 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import type { BtwQuestion } from "../shared/contracts";
+import { type BtwQuestion, EFFORT_KEY, MODEL_KEY } from "../shared/contracts";
 import {
   SIDE_SYSTEM_PROMPT,
   firstPrompt,
@@ -24,7 +24,7 @@ interface Thread {
   listeners: Set<Listener>;
   /** Serializes questions: each one waits for the one before it. */
   tail: Promise<void>;
-  side: { id: string; provider: string; model: string } | null;
+  side: { id: string; provider: string; model: string; effort: string } | null;
   /** Main-session timeline position already given to the side agent. */
   contextSeq: number;
   /** Bumped by clear, so a question that is still running cannot write into the new state. */
@@ -76,6 +76,7 @@ export function ask(paseo: PaseoApi, mainAgentId: string, question: string): str
     status: "running",
     error: null,
     model: null,
+    effort: null,
     contextTrimmed: false,
     startedAt: Date.now(),
     finishedAt: null,
@@ -137,6 +138,34 @@ async function readOnlyMode(paseo: PaseoApi, provider: string): Promise<string |
   }
 }
 
+function chosen(metadata: Record<string, unknown> | null | undefined, key: string): string | null {
+  const value = metadata?.[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+/**
+ * The effort to run `model` with: `wanted` when the model offers it, else none, which leaves the
+ * model on its own default. An inherited effort can be one the chosen model does not have.
+ */
+async function supportedEffort(
+  paseo: PaseoApi,
+  provider: string,
+  model: string,
+  wanted: string | null,
+): Promise<string> {
+  if (!wanted) return "";
+  try {
+    const { models } = await paseo.providers.listModels(provider);
+    const found = (models ?? []).find(
+      (candidate) => candidate.id === model || candidate.aliases?.includes(model),
+    );
+    if (!found) return wanted; // unknown model: let the provider decide
+    return found.thinkingOptions?.some((option) => option.id === wanted) ? wanted : "";
+  } catch {
+    return wanted;
+  }
+}
+
 /** The assistant text after the side agent's latest user message. */
 async function readAnswer(side: AgentHandle): Promise<string | null> {
   try {
@@ -165,11 +194,22 @@ async function answer(
     const main = (await paseo.agents.ref(t.mainAgentId).refresh())?.agent;
     if (!main) throw new Error("The main agent no longer exists.");
     const provider = main.provider;
-    const model = main.model ?? "";
+    // the model and effort picked in the panel, else the main chat's own
+    const model = chosen(main.metadata, MODEL_KEY) ?? main.model ?? "";
+    const effort = await supportedEffort(
+      paseo,
+      provider,
+      model,
+      chosen(main.metadata, EFFORT_KEY) ?? main.thinkingOptionId ?? null,
+    );
     entry.model = model || null;
+    entry.effort = effort || null;
 
-    if (t.side && (t.side.provider !== provider || t.side.model !== model)) {
-      // the main agent switched model: start a fresh side agent on the new one
+    if (
+      t.side &&
+      (t.side.provider !== provider || t.side.model !== model || t.side.effort !== effort)
+    ) {
+      // the model or effort changed: start a fresh side agent, which gets the session again
       void archive(paseo, t.side.id);
       t.side = null;
       t.contextSeq = 0;
@@ -193,6 +233,7 @@ async function answer(
           provider: model ? `${provider}/${model}` : provider,
           systemPrompt: SIDE_SYSTEM_PROMPT,
           ...(modeId ? { modeId } : {}),
+          ...(effort ? { thinkingOptionId: effort } : {}),
         },
         title: title(entry.question),
         prompt: firstPrompt(context, entry.question),
@@ -207,7 +248,7 @@ async function answer(
         void archive(paseo, side.id);
         return;
       }
-      t.side = { id: side.id, provider, model };
+      t.side = { id: side.id, provider, model, effort };
       turn = side.waitForFinish(ANSWER_TIMEOUT_MS);
     }
     sideId = side.id;

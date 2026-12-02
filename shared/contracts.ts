@@ -3,6 +3,13 @@ import { z } from "zod";
 
 export const MAX_QUESTION_CHARS = 8000;
 
+/**
+ * Main-agent metadata keys holding the model and effort chosen for its side questions.
+ * A missing key means "same as the main chat".
+ */
+export const MODEL_KEY = "btw.model";
+export const EFFORT_KEY = "btw.effort";
+
 export const btwQuestionSchema = z.object({
   id: z.string(),
   question: z.string(),
@@ -10,6 +17,8 @@ export const btwQuestionSchema = z.object({
   status: z.enum(["running", "done", "error"]),
   error: z.string().nullable(),
   model: z.string().nullable(),
+  /** The thinking option the answer ran with; null when the model has none or used its default. */
+  effort: z.string().nullable(),
   /** The session was too long to send whole; its oldest messages were left out. */
   contextTrimmed: z.boolean(),
   startedAt: z.number(),

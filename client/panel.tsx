@@ -1,10 +1,19 @@
 import {
   type PluginAgentPanelProps,
   useAgent,
+  usePaseo,
   useRpc,
   useSubscription,
 } from "@getpaseo/plugin/client";
-import { Icon, Markdown, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Icon,
+  Markdown,
+  ScrollView,
+  TextInput,
+  copyText,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,7 +24,22 @@ import {
   type TextInputKeyPressEventData,
   View,
 } from "react-native";
-import { type BtwQuestion, MAX_QUESTION_CHARS, btwAsk, btwClear, btwWatch } from "../shared/contracts";
+import {
+  type BtwQuestion,
+  EFFORT_KEY,
+  MAX_QUESTION_CHARS,
+  MODEL_KEY,
+  btwAsk,
+  btwClear,
+  btwWatch,
+} from "../shared/contracts";
+import { Picker, type PickerOption } from "./picker";
+
+const INHERIT = "Same as main chat";
+
+function picked(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
 
 function elapsed(question: BtwQuestion): string | null {
   if (question.finishedAt === null) return null;
@@ -25,6 +49,12 @@ function elapsed(question: BtwQuestion): string | null {
 export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
   const agentId = params.agentId;
   const agentTitle = useAgent(agentId, (agent) => agent.title);
+  const provider = useAgent(agentId, (agent) => agent.provider);
+  const mainModel = useAgent(agentId, (agent) => agent.model);
+  const mainEffort = useAgent(agentId, (agent) => agent.thinkingOptionId);
+  const pickedModel = useAgent(agentId, (agent) => picked(agent.metadata[MODEL_KEY]));
+  const pickedEffort = useAgent(agentId, (agent) => picked(agent.metadata[EFFORT_KEY]));
+  const paseo = usePaseo();
   const ask = useRpc(btwAsk);
   const clear = useRpc(btwClear);
   const toast = useToast();
@@ -36,6 +66,69 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
   const subscription = useSubscription(btwWatch, watchInput, (event) => {
     setQuestions(event.questions);
   });
+
+  const modelList = useQuery({
+    queryKey: ["btw", "models", provider],
+    queryFn: () => paseo.providers.listModels(provider ?? ""),
+    enabled: Boolean(provider),
+    staleTime: 5 * 60_000,
+  });
+  const models = useMemo(
+    () => (modelList.data?.models ?? []).filter((model) => model.isSelectable !== false),
+    [modelList.data],
+  );
+  const findModel = useCallback(
+    (id: string | null) =>
+      id ? models.find((model) => model.id === id || model.aliases?.includes(id)) : undefined,
+    [models],
+  );
+  const modelId = pickedModel ?? mainModel;
+  const efforts = findModel(modelId)?.thinkingOptions ?? [];
+  const effortLabel = (id: string | null) => efforts.find((option) => option.id === id)?.label;
+  // an inherited effort the model does not offer falls back to the model's default
+  const effortInEffect = effortLabel(pickedEffort) ?? effortLabel(mainEffort) ?? "Default effort";
+
+  const modelOptions = useMemo<PickerOption[]>(
+    () => [
+      {
+        value: null,
+        label: INHERIT,
+        description: findModel(mainModel)?.label ?? mainModel ?? undefined,
+      },
+      ...models.map((model) => ({
+        value: model.id,
+        label: model.label,
+        description: model.description,
+      })),
+    ],
+    [findModel, mainModel, models],
+  );
+  const effortOptions: PickerOption[] = [
+    { value: null, label: INHERIT, description: effortLabel(mainEffort) ?? "This model's default" },
+    ...efforts.map((option) => ({
+      value: option.id,
+      label: option.label,
+      description: option.description,
+    })),
+  ];
+
+  const choose = useCallback(
+    (patch: Record<string, string | null>) => {
+      paseo.agents
+        .ref(agentId)
+        .setMetadata(patch)
+        .catch((error: unknown) => {
+          toast.error(error instanceof Error ? error.message : String(error));
+        });
+    },
+    [agentId, paseo, toast],
+  );
+  const chooseModel = (value: string | null) => {
+    const next = findModel(value ?? mainModel)?.thinkingOptions ?? [];
+    // drop a picked effort that the new model does not have
+    const keepEffort = !pickedEffort || next.some((option) => option.id === pickedEffort);
+    choose({ [MODEL_KEY]: value, ...(keepEffort ? {} : { [EFFORT_KEY]: null }) });
+  };
 
   const busy = questions.some((question) => question.status === "running");
 
@@ -92,7 +185,12 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
         borderBottomColor: colors.border,
       },
       headerText: { flex: 1, color: colors.foregroundMuted, fontSize: 12 },
-      headerButton: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, padding: 4 },
+      headerButton: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 4,
+        padding: 4,
+      },
       muted: { color: colors.foregroundMuted, fontSize: 12 },
       list: { padding: pad, gap: 16 },
       empty: { padding: pad * 2, gap: 8, alignItems: "center" as const },
@@ -110,13 +208,13 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
       meta: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, marginTop: 4 },
       error: { color: colors.statusDanger, fontSize: 13 },
       composer: {
-        flexDirection: "row" as const,
-        alignItems: "flex-end" as const,
         gap: 8,
         padding: pad,
         borderTopWidth: 1,
         borderTopColor: colors.border,
       },
+      pickers: { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8 },
+      inputRow: { flexDirection: "row" as const, alignItems: "flex-end" as const, gap: 8 },
       input: {
         flex: 1,
         minHeight: 38,
@@ -203,6 +301,7 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
                     <Text style={styles.muted}>
                       {[
                         question.model,
+                        question.effort,
                         elapsed(question),
                         question.contextTrimmed ? "oldest context trimmed" : null,
                       ]
@@ -229,26 +328,52 @@ export function BtwPanel({ theme, layout, params }: PluginAgentPanelProps) {
       </ScrollView>
 
       <View style={styles.composer}>
-        <TextInput
-          style={styles.input}
-          value={draft}
-          onChangeText={setDraft}
-          onKeyPress={onKeyPress}
-          placeholder={busy ? "Ask another (queued after the current answer)" : "Ask a side question"}
-          placeholderTextColor={colors.foregroundMuted}
-          maxLength={MAX_QUESTION_CHARS}
-          multiline
-          accessibilityLabel="Side question"
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Send side question"
-          disabled={!canSend}
-          onPress={submit}
-          style={[styles.send, !canSend ? { opacity: 0.5 } : null]}
-        >
-          <Text style={styles.sendText}>Ask</Text>
-        </Pressable>
+        <View style={styles.pickers}>
+          <Picker
+            theme={theme}
+            title="Model"
+            icon="Sparkles"
+            current={findModel(modelId)?.label ?? modelId ?? "Model"}
+            selected={pickedModel}
+            options={modelOptions}
+            onSelect={chooseModel}
+          />
+          {efforts.length > 0 ? (
+            <Picker
+              theme={theme}
+              title="Effort"
+              icon="Gauge"
+              current={effortInEffect}
+              selected={pickedEffort}
+              options={effortOptions}
+              onSelect={(value) => choose({ [EFFORT_KEY]: value })}
+            />
+          ) : null}
+        </View>
+        <View style={styles.inputRow}>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            onKeyPress={onKeyPress}
+            placeholder={
+              busy ? "Ask another (queued after the current answer)" : "Ask a side question"
+            }
+            placeholderTextColor={colors.foregroundMuted}
+            maxLength={MAX_QUESTION_CHARS}
+            multiline
+            accessibilityLabel="Side question"
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send side question"
+            disabled={!canSend}
+            onPress={submit}
+            style={[styles.send, !canSend ? { opacity: 0.5 } : null]}
+          >
+            <Text style={styles.sendText}>Ask</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );

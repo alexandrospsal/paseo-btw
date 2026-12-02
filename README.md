@@ -10,6 +10,7 @@ See [OVERVIEW.md](OVERVIEW.md) for what it does and its limits.
 | --- | --- |
 | `index.client.tsx` | Registers the `/btw` slash command, the btw agent panel, and a Command Center item |
 | `client/panel.tsx` | The panel: question list, streamed Markdown answers, follow-up input |
+| `client/picker.tsx` | The pill-and-modal picker used for model and effort |
 | `index.server.ts` | RPC and subscription handlers |
 | `server/threads.ts` | One side conversation per main agent: queueing, the hidden side agent, answer polling |
 | `server/context.ts` | Reads the main session's timeline and builds the prompts |
