@@ -1,11 +1,6 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { type BtwQuestion, EFFORT_KEY, MODEL_KEY } from "../shared/contracts";
-import {
-  SIDE_SYSTEM_PROMPT,
-  firstPrompt,
-  followUpPrompt,
-  readMainContext,
-} from "./context";
+import { SIDE_SYSTEM_PROMPT, firstPrompt, followUpPrompt, readMainContext } from "./context";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 type AgentHandle = ReturnType<PaseoApi["agents"]["ref"]>;

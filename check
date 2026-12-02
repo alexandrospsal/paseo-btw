@@ -1,14 +1,12 @@
 #!/bin/sh
 # The one command that says whether the project is OK. Agents, git hooks and CI all run it.
-# Edit it for your stack. Exit non-zero on any failure.
+# Exit non-zero on any failure.
 set -e
 cd "$(dirname "$0")"
 
-if [ ! -f pyproject.toml ]; then
-  echo "check: no code yet, nothing to check"
-  exit 0
-fi
+[ -d node_modules ] || npm ci
 
-uv run ruff format --check .
-uv run ruff check .
-uv run pytest -q || [ $? -eq 5 ]   # 5 = no tests collected yet, which is fine
+npx prettier --check .
+npx eslint .
+npx tsc --noEmit
+npx vitest run --passWithNoTests --exclude 'reference/**'

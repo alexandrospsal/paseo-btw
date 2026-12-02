@@ -32,7 +32,10 @@ function render(item: TimelineItem): string | null {
     [role, text] = ["Assistant", item.text];
   } else if (item.type === "tool_call" && item.agentMessage) {
     // a prompt or report that another agent sent to the main agent
-    [role, text] = [`Agent "${item.agentMessage.sender.title ?? "unnamed"}"`, item.agentMessage.text];
+    [role, text] = [
+      `Agent "${item.agentMessage.sender.title ?? "unnamed"}"`,
+      item.agentMessage.text,
+    ];
   } else {
     return null;
   }
@@ -80,7 +83,7 @@ export async function readMainContext(
 }
 
 export const SIDE_SYSTEM_PROMPT = [
-  "You answer quick side questions (\"by the way\" questions) about another agent's coding session.",
+  'You answer quick side questions ("by the way" questions) about another agent\'s coding session.',
   "You receive that session's conversation as context, then the user's question.",
   "Answer in text only: do not call tools, read or write files, run commands, or make plans.",
   "Be direct and brief. If the context does not contain the answer, say so instead of guessing.",

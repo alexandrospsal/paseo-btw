@@ -46,7 +46,10 @@ export function Picker({ theme, title, icon, current, selected, options, onSelec
         }}
       >
         <Icon name={icon} size={12} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}>
+        <Text
+          numberOfLines={1}
+          style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12 }}
+        >
           {current}
         </Text>
         <Icon name="ChevronDown" size={12} color={colors.foregroundMuted} />
