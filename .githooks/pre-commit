@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse commits that fail ./check.
+exec ./check
