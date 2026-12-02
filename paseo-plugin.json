@@ -1,0 +1,9 @@
+{
+  "id": "btw",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.18.2"
+  },
+  "name": "btw",
+  "description": "/btw asks a side question about an agent session. The answer appears in its own panel and never touches the main conversation."
+}
