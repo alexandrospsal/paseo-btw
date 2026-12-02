@@ -13,6 +13,7 @@
 
 - Always send the full session as context to the side agent, never only the last N messages.
 - The model and effort of side questions default to the main chat's (inherit).
+- Do not add or change files under `.github/workflows/`. The `gh` token has no `workflow` scope on purpose, so GitHub rejects any push that contains such a commit.
 
 ## Known pitfalls
 
